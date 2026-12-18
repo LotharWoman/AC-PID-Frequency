@@ -116,16 +116,35 @@
       },
       "learned_min_hz": {
         "name": "Erreichte Mindestmodulation"
+      },
+      "auto_status": {
+        "name": "Temperatur-Automatik Status",
+        "state": {
+          "off": "Aus",
+          "no_sensor": "Kein aktueller Raumtemperatur-Wert",
+          "collecting": "Sammelt Verlauf",
+          "ok": "Im Zielbereich",
+          "heat_more": "Frequenz soll steigen",
+          "heat_less": "Frequenz soll sinken",
+          "limit": "Grenze erreicht",
+          "blocked": "Pausiert (Hz-Regler arbeitet nicht)"
+        }
       }
     },
     "number": {
       "target_hz": {
         "name": "Ziel-Frequenz"
+      },
+      "room_setpoint": {
+        "name": "Solltemperatur (Temperatur-Automatik)"
       }
     },
     "switch": {
       "enabled": {
         "name": "Hz-Regelung"
+      },
+      "temperature_auto": {
+        "name": "Temperatur-Automatik"
       }
     },
     "button": {
@@ -135,6 +154,14 @@
       "reset_min_hz": {
         "name": "Erlernte Mindestmodulation zurücksetzen"
       }
+    }
+  },
+  "exceptions": {
+    "auto_needs_controller": {
+      "message": "Die Temperatur-Automatik lässt sich nur einschalten, wenn die Hz-Regelung läuft."
+    },
+    "auto_needs_room_sensor": {
+      "message": "Für die Temperatur-Automatik muss in den Optionen ein echter Raumtemperatursensor eingetragen sein."
     }
   }
 }

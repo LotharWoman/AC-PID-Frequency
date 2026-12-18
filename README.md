@@ -53,8 +53,11 @@ Alles lässt sich später ändern: Integration → *Konfigurieren* → „Entit�
 | `sensor` Simulierte Raumtemperatur | Wert für die Anlage (0,1 K). Regler aus oder Anlage heizt nicht: **echte Raumtemperatur wird durchgereicht** (Offset 0,0 K, Änderungen sofort). **Wird `unavailable`**, wenn dann der Raumsensor fehlt bzw. keiner konfiguriert ist oder wenn bei laufender Regelung Daten zu lange fehlen → die Anlage nutzt ihren eigenen Innensensor |
 | `number` Ziel-Frequenz | Gewünschte Kompressor-Hz (zulässig 10 bis 120 Hz). Liegt das Ziel unter der erlernten Mindestmodulation, regelt der Regler intern auf diese; nur die Karte begrenzt die Eingabe schon nach unten. Hier schreiben eigene Automationen hinein (z. B. PV-Logik) |
 | `switch` Hz-Regelung | Regler ein/aus |
+| `switch` Temperatur-Automatik | Passt die Ziel-Frequenz langsam an eine Raum-Solltemperatur an (siehe unten). Nur einschaltbar, wenn die Hz-Regelung läuft und ein echter Raumsensor konfiguriert ist |
+| `number` Solltemperatur (Temperatur-Automatik) | Raum-Soll der Automatik, 10 bis 26 °C in 1-K-Schritten. Wird **nicht** an die Klimaanlage gesendet |
 | `button` Mindest-Hz zurücksetzen | Setzt nur die erlernte Mindestmodulation der Außentemperaturzonen auf die Basiswerte zurück (z. B. zum manuellen Neu-Testen) |
 | `button` Gelernte Werte zurücksetzen | Setzt alle Lerntabellen (Arbeitspunkt-Offsets, Mindestmodulation, Reaktionszeit) vollständig auf Werkseinstellungen zurück |
+| `sensor` Temperatur-Automatik Status | Zustand der Automatik (`off`, `collecting`, `ok`, `heat_more`, `heat_less`, `limit`, `blocked`, `no_sensor`) mit Attributen: geglättete Raumtemperatur, Trend, Prognose, nächster Schritt |
 | Diagnose-Sensoren | Status (inkl. `defrost`, `post_defrost`, `restart_wait`, `overheat` und `min_mod`), Offset, gelernter Offset, Frequenzabweichung, erlernte Mindestmodulation |
 
 Beispiel für eine eigene Automation (z. B. PV-Logik):
@@ -66,6 +69,23 @@ target:
 data:
   value: "{{ 48 if is_state('input_boolean.pv_ueberschuss', 'on') else 22 }}"
 ```
+
+## Temperatur-Automatik
+
+Der Hz-Regler regelt auf eine **Frequenz**, nicht auf eine Temperatur. Die Temperatur-Automatik legt darüber einen sehr langsamen äußeren Regelkreis: Sie vergleicht die **echte Raumtemperatur** mit einer Raum-Solltemperatur und verschiebt dafür die **Ziel-Frequenz**. Der Regelkern bleibt dabei unverändert, die Automatik schreibt nur die Ziel-Frequenz (wie du es von Hand oder per Automation tun würdest).
+
+**Voraussetzungen:** Die Hz-Regelung läuft, und in den Optionen ist ein **echter Raumtemperatursensor** eingetragen (sonst würde die Regelung ihre eigene, simulierte Temperatur messen). Wird die Hz-Regelung ausgeschaltet, endet auch die Automatik.
+
+**Ablauf:**
+
+* Die Raumtemperatur wird dauernd gesammelt und zu 10-Minuten-Medianen verdichtet. Aus der letzten Stunde werden Pegel und Trend robust geschätzt (Theil-Sen) und die Temperatur in 90 Minuten vorhergesagt.
+* Liegt die Prognose **über Soll + 0,3 K**, sinkt die Ziel-Frequenz um 5 Hz, liegt sie **unter Soll − 0,3 K**, steigt sie um 5 Hz. Bei einer aktuellen Abweichung ab 1,5 K sind es 10 Hz.
+* **Langsam und ruhig:** Eine Abweichung muss 30 Minuten durchgehend bestehen, bevor reagiert wird (offene Tür oder Fenster lösen nichts aus). Zwischen zwei Schritten liegen mindestens 45 Minuten, vor einem Schritt in Gegenrichtung 2 Stunden. Nähert sich der Raum bei aktueller Steigung innerhalb von 6 Stunden von selbst dem Soll, wird nicht weiter nachgeregelt.
+* **Grenzen:** Untergrenze ist die erlernte Mindestmodulation, die auch ohne Automatik gelten würde. Eine feste Obergrenze gibt es nicht (maximal 120 Hz). Ist es auch bei Mindestfrequenz zu warm, hält die Automatik (Status `limit`), die Anlage kann nicht weniger.
+* **Pausen:** Bei Abtauen, Haltephase danach, Überhitzungsschutz oder fehlenden Daten ändert die Automatik nichts (Status `blocked`). Nach dem Einschalten kommt der erste Schritt frühestens nach 10 Minuten. Der Verlauf der letzten Stunde bleibt über Neustarts erhalten.
+* **Ausschalten:** Die Ziel-Frequenz von vor dem Einschalten wird wiederhergestellt.
+
+Der Zustand (an/aus, Raum-Soll, gemerkte Ziel-Frequenz, Verlauf) überlebt einen Neustart von Home Assistant. Die Raum-Solltemperatur der Automatik hat nichts mit der Solltemperatur der Klimaanlage zu tun: Letztere bleibt die Basis des Hz-Reglers.
 
 ## Durchreichen der echten Raumtemperatur
 
@@ -90,7 +110,7 @@ entity: climate.mein_master_innengeraet
 # controller: sensor.…_status   (nur falls die automatische Zuordnung scheitert)
 ```
 
-Die Karte sieht aus wie die Thermostat-Karte (Ziehbogen, +/-, Betriebsarten) und zeigt zusätzlich Kompressor-Ist-Hz mit Balken (Ziel = weiß), Eingabefeld mit +/- für die Ziel-Hz (nach unten automatisch auf die erlernte Mindest-Hz begrenzt), Regler-Schalter mit Status (inkl. Abtau-, Mindestmodulations- und Überhitzungsanzeige), Anzeige der erlernten Mindest-Hz mit manuellem Reset-Button sowie weitere Innengeräte. Ein Klick auf ein weiteres Innengerät öffnet dessen Klima-Dialog (Temperatur, Lüfter usw.).
+Das Thermostat in der Karte ist bei aktiver Hz-Regelung **ausgegraut** (es wird dann nicht auf Temperatur geregelt, die Anzeige zeigt die Solltemperatur der Anlage). Unter dem Schalter „Hz-Regelung“ gibt es den Schalter **Temperatur-Automatik**: Ist er an, ist das Thermostat wieder bedienbar, stellt die Raum-Solltemperatur der Automatik (10 bis 26 °C, 1 K) ein und zeigt die echte Raumtemperatur; darunter stehen Status, Prognose, Trend und die Wartezeit bis zum nächsten Schritt. Die Karte sieht aus wie die Thermostat-Karte (Ziehbogen, +/-, Betriebsarten) und zeigt zusätzlich Kompressor-Ist-Hz mit Balken (Ziel = weiß), Eingabefeld mit +/- für die Ziel-Hz (nach unten automatisch auf die erlernte Mindest-Hz begrenzt), Regler-Schalter mit Status (inkl. Abtau-, Mindestmodulations- und Überhitzungsanzeige), Anzeige der erlernten Mindest-Hz mit manuellem Reset-Button sowie weitere Innengeräte. Ein Klick auf ein weiteres Innengerät öffnet dessen Klima-Dialog (Temperatur, Lüfter usw.).
 
 ## Logo / Branding
 

@@ -27,6 +27,7 @@ from .const import (
 )
 from .controller import AcPidFrequencyController
 from .entity import AcPidFrequencyEntity
+from .raumregelung import AUTO_STATUSES
 
 
 async def async_setup_entry(
@@ -41,6 +42,7 @@ async def async_setup_entry(
             FactorSensor(controller),
             ErrorSensor(controller),
             MinHzSensor(controller),
+            AutoStatusSensor(controller),
         ]
     )
 
@@ -118,6 +120,11 @@ class StatusSensor(AcPidFrequencyEntity, SensorEntity):
             "switch_entity": lookup("switch", "enabled"),
             "reset_min_hz_button_entity": lookup("button", "reset_min_hz"),
             "reset_learning_button_entity": lookup("button", "reset_learning"),
+            # Temperatur-Automatik (die Karte findet ihre Entitäten über diese Schlüssel)
+            "auto_available": bool(cfg.get(CONF_ROOM_TEMP)),
+            "auto_switch_entity": lookup("switch", "temperature_auto"),
+            "room_setpoint_entity": lookup("number", "room_setpoint"),
+            "auto_status_entity": lookup("sensor", "auto_status"),
         }
 
 
@@ -186,3 +193,36 @@ class MinHzSensor(AcPidFrequencyEntity, SensorEntity):
     @property
     def native_value(self) -> float:
         return self.controller.regelung.learned_min_hz
+
+
+class AutoStatusSensor(AcPidFrequencyEntity, SensorEntity):
+    """Zustand der Temperatur-Automatik samt Prognose."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = AUTO_STATUSES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:home-thermometer"
+
+    def __init__(self, controller: AcPidFrequencyController) -> None:
+        super().__init__(controller, "auto_status")
+
+    @property
+    def native_value(self) -> str:
+        return self.controller.auto_status
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        c = self.controller
+
+        def r(value: float | None, digits: int) -> float | None:
+            return None if value is None else round(value, digits)
+
+        return {
+            "room_setpoint": c.room_setpoint,
+            "room_level": r(c.auto_level, 2),  # geglättete Raumtemperatur
+            "slope_k_per_h": r(c.auto_slope_k_h, 2),
+            "forecast_90min": r(c.auto_forecast, 2),
+            "next_step_in_min": None if c.auto_next_step_s is None else round(c.auto_next_step_s / 60.0),
+            "target_hz_before_auto": c.manual_target_hz,
+        }
+

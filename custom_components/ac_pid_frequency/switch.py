@@ -16,7 +16,9 @@ from .entity import AcPidFrequencyEntity
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    async_add_entities([EnabledSwitch(entry.runtime_data)])
+    async_add_entities(
+        [EnabledSwitch(entry.runtime_data), TemperatureAutoSwitch(entry.runtime_data)]
+    )
 
 
 class EnabledSwitch(AcPidFrequencyEntity, SwitchEntity):
@@ -36,3 +38,27 @@ class EnabledSwitch(AcPidFrequencyEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.controller.async_set_enabled(False)
+
+
+class TemperatureAutoSwitch(AcPidFrequencyEntity, SwitchEntity):
+    """Temperatur-Automatik: passt die Ziel-Frequenz langsam an eine Raum-Solltemperatur an.
+
+    Lässt sich nur einschalten, wenn die Hz-Regelung läuft und ein echter Raumtemperatursensor
+    konfiguriert ist. Beim Ausschalten wird die vorherige Ziel-Frequenz wiederhergestellt.
+    """
+
+    _attr_icon = "mdi:home-thermometer"
+
+    def __init__(self, controller: AcPidFrequencyController) -> None:
+        super().__init__(controller, "temperature_auto")
+
+    @property
+    def is_on(self) -> bool:
+        return self.controller.auto_enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self.controller.async_set_auto(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.controller.async_set_auto(False)
+

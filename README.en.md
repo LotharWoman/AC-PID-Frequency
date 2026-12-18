@@ -53,8 +53,11 @@ Everything can be changed later: integration → *Configure* → "Change entitie
 | `sensor` Simulated room temperature | Value for the AC (0.1 K). Controller off or AC not heating: **the real room temperature is passed through** (offset 0.0 K, changes immediately). Becomes **`unavailable`** if the room sensor is then missing or none is configured, or if data is missing for too long while regulating → the AC uses its own indoor sensor |
 | `number` Target frequency | Desired compressor Hz (allowed 10 to 120 Hz). If the target is below the learned minimum modulation, the controller regulates to that minimum internally; only the card already limits the input downwards. Your own automations write here (e.g. PV logic) |
 | `switch` Hz control | Controller on/off |
+| `switch` Temperature automation | Slowly adjusts the target frequency to a room setpoint (see below). Can only be switched on while the Hz control is running and a real room sensor is configured |
+| `number` Room setpoint (temperature automation) | Room setpoint of the automation, 10 to 26 °C in 1 K steps. **Not** sent to the air conditioner |
 | `button` Reset minimum Hz | Resets only the learned minimum modulation of the outdoor zones to the configured base values (e.g. to re-test manually) |
 | `button` Reset learned values | Resets all learning tables (operating point offsets, minimum modulation, reaction time) to factory settings |
+| `sensor` Temperature automation status | State of the automation (`off`, `collecting`, `ok`, `heat_more`, `heat_less`, `limit`, `blocked`, `no_sensor`) with attributes: smoothed room temperature, trend, forecast, next step |
 | Diagnostic sensors | Status (incl. `defrost`, `post_defrost`, `restart_wait`, `overheat` and `min_mod`), offset, learned offset, frequency deviation, learned minimum modulation |
 
 Example of your own automation (e.g. PV logic):
@@ -66,6 +69,23 @@ target:
 data:
   value: "{{ 48 if is_state('input_boolean.pv_surplus', 'on') else 22 }}"
 ```
+
+## Temperature automation
+
+The Hz controller regulates a **frequency**, not a temperature. The temperature automation adds a very slow outer loop: it compares the **real room temperature** with a room setpoint and adjusts the **target frequency** accordingly. The control core stays unchanged, the automation only writes the target frequency (like you would by hand or with an automation).
+
+**Requirements:** The Hz control is running and a **real room temperature sensor** is entered in the options (otherwise the control would measure its own simulated temperature). If the Hz control is switched off, the automation ends too.
+
+**How it works:**
+
+* The room temperature is collected continuously and condensed into 10-minute medians. From the last hour, level and trend are estimated robustly (Theil-Sen) and the temperature in 90 minutes is forecast.
+* If the forecast is **above setpoint + 0.3 K**, the target frequency drops by 5 Hz; if it is **below setpoint − 0.3 K**, it rises by 5 Hz. With a current deviation of 1.5 K or more, the steps are 10 Hz.
+* **Slow and calm:** A deviation must persist for 30 minutes before anything happens (an open door or window triggers nothing). There are at least 45 minutes between two steps, and 2 hours before a step in the opposite direction. If the room approaches the setpoint by itself within 6 hours at the current slope, nothing more is adjusted.
+* **Limits:** The lower limit is the learned minimum modulation that would apply without the automation. There is no fixed upper limit (120 Hz at most). If it is too warm even at minimum frequency, the automation holds (status `limit`); the unit cannot do less.
+* **Pauses:** During defrost, the hold phase afterwards, overheat protection or missing data, the automation changes nothing (status `blocked`). After switching on, the first step comes after 10 minutes at the earliest. The history of the last hour survives restarts.
+* **Switching off:** The target frequency from before switching on is restored.
+
+The state (on/off, room setpoint, remembered target frequency, history) survives a Home Assistant restart. The room setpoint of the automation is unrelated to the setpoint of the air conditioner: the latter remains the basis of the Hz controller.
 
 ## Passing through the real room temperature
 
@@ -90,7 +110,7 @@ entity: climate.my_master_indoor_unit
 # controller: sensor.…_status   (only if the automatic assignment fails)
 ```
 
-The card looks like the thermostat card (drag dial, +/-, modes) and additionally shows the actual compressor Hz with a bar (target = white), an input field with +/- for the target Hz (limited downwards automatically to the learned minimum Hz), the controller switch with status (incl. defrost, minimum modulation and overheat indication), the learned minimum Hz with a manual reset button, and further indoor units. Clicking a further indoor unit opens its climate dialog (temperature, fan, etc.).
+While the Hz control is active, the thermostat in the card is **greyed out** (temperature is not regulated then; the display shows the setpoint of the unit). Below the "Hz control" switch there is the **Temperature automation** switch: when it is on, the thermostat is usable again, sets the room setpoint of the automation (10 to 26 °C, 1 K) and shows the real room temperature; below it you see status, forecast, trend and the wait until the next step. The card looks like the thermostat card (drag dial, +/-, modes) and additionally shows the actual compressor Hz with a bar (target = white), an input field with +/- for the target Hz (limited downwards automatically to the learned minimum Hz), the controller switch with status (incl. defrost, minimum modulation and overheat indication), the learned minimum Hz with a manual reset button, and further indoor units. Clicking a further indoor unit opens its climate dialog (temperature, fan, etc.).
 
 ## Logo / branding
 

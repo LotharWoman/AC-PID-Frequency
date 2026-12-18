@@ -27,6 +27,7 @@ MODE_DEFROST = regelung.MODE_DEFROST
 MODE_POST_DEFROST = regelung.MODE_POST_DEFROST
 MODE_RESTART_WAIT = regelung.MODE_RESTART_WAIT
 MODE_OVERHEAT = regelung.MODE_OVERHEAT
+DEFROST_WARM_OFFSET_K = regelung.DEFROST_WARM_OFFSET_K
 
 
 def test_initial_step_uses_learned_base_offset():
@@ -101,14 +102,16 @@ def test_defrost_freezes_state_and_recovers_gracefully():
     # Kompressor dreht auf 75 Hz (Abtau-Spitze), aber Defrost ist aktiv!
     res = step(p, s, 21.0, 75.0, 30.0, defrost=True)
     assert res.mode == MODE_DEFROST
-    assert res.published == 20.7  # Unverändert gehalten!
+    # Der Sensor wird während der Abtauung auf Soll + Offset gehalten (kein Überschwingen danach)
+    assert res.published == round(21.0 + DEFROST_WARM_OFFSET_K, 1)
     assert s.was_defrosting is True
 
     # Defrost beendet -> Post-Defrost Stabilisierung greift
     res_rec = step(p, s, 21.0, 25.0, 30.0, defrost=False)
     assert res_rec.mode == MODE_POST_DEFROST
     assert s.post_defrost_remaining == 180.0  # 240 s Haltephase, ein Takt (60 s) verbraucht
-    assert res_rec.published == 20.7  # Keine unbedachte Reaktion auf den Hz-Sprung
+    # Keine unbedachte Reaktion auf den Hz-Sprung, der warme Wert bleibt in der Haltephase
+    assert res_rec.published == round(21.0 + DEFROST_WARM_OFFSET_K, 1)
 
 
 def test_room_overheat_protection():
@@ -420,7 +423,7 @@ def test_no_feed_forward_during_defrost():
     p = Params()
     res = step(p, s, setpoint=21.0, hz=30.0, target_hz=46.0, outdoor_temp=8.0, defrost=True)
     assert res.mode == MODE_DEFROST
-    assert res.published == 20.7
+    assert res.published == round(21.0 + DEFROST_WARM_OFFSET_K, 1)
 
 
 def test_no_feed_forward_without_previous_output():
@@ -550,4 +553,28 @@ def test_reset_observation_clears_stagnation_timer():
     s.low_hz_stagnation_s = 150.0
     s.reset_observation()
     assert s.low_hz_stagnation_s == 0.0
+
+
+def test_defrost_keeps_sensor_warm_through_hold_phase():
+    """Abtauung und Haltephase senden Soll + Offset, danach regelt der Regler von diesem Wert aus
+    normal weiter (hier: Frequenz unter Ziel -> wieder kälter, Annäherung von unten)."""
+    s = State()
+    s.output = 20.5
+    p = Params(interval_s=60.0)
+    warm = round(21.0 + DEFROST_WARM_OFFSET_K, 1)
+    assert step(p, s, 21.0, 70.0, 50.0, defrost=True).published == warm
+    for _ in range(4):  # 240 s Haltephase
+        res = step(p, s, 21.0, 90.0, 50.0, defrost=False)
+        assert res.mode == MODE_POST_DEFROST
+        assert res.published == warm
+    published = [step(p, s, 21.0, 35.0, 50.0).published for _ in range(3)]
+    assert published[-1] < warm
+
+
+def test_defrost_does_not_cool_an_already_warmer_output():
+    """War die Ausgabe schon wärmer als Soll + Offset, wird sie nicht kälter gestellt."""
+    s = State()
+    s.output = 21.9
+    res = step(Params(), s, 21.0, 70.0, 30.0, defrost=True)
+    assert res.published == 21.9
 

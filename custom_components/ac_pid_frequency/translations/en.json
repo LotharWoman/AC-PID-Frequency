@@ -116,16 +116,35 @@
       },
       "learned_min_hz": {
         "name": "Achieved minimum modulation"
+      },
+      "auto_status": {
+        "name": "Temperature automation status",
+        "state": {
+          "off": "Off",
+          "no_sensor": "No current room temperature value",
+          "collecting": "Collecting history",
+          "ok": "On target",
+          "heat_more": "Frequency should rise",
+          "heat_less": "Frequency should fall",
+          "limit": "Limit reached",
+          "blocked": "Paused (frequency controller not regulating)"
+        }
       }
     },
     "number": {
       "target_hz": {
         "name": "Target frequency"
+      },
+      "room_setpoint": {
+        "name": "Room setpoint (temperature automation)"
       }
     },
     "switch": {
       "enabled": {
         "name": "Frequency control"
+      },
+      "temperature_auto": {
+        "name": "Temperature automation"
       }
     },
     "button": {
@@ -135,6 +154,14 @@
       "reset_min_hz": {
         "name": "Reset learned minimum modulation"
       }
+    }
+  },
+  "exceptions": {
+    "auto_needs_controller": {
+      "message": "The temperature automation can only be switched on while the frequency control is running."
+    },
+    "auto_needs_room_sensor": {
+      "message": "The temperature automation needs a real room temperature sensor in the options."
     }
   }
 }

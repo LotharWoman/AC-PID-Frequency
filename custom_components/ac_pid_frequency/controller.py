@@ -31,6 +31,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -57,11 +58,15 @@ from .const import (
     CONF_PROBE_INTERVAL,
     CONF_ROOM_TEMP,
     CONF_WEATHER_TRIGGER_DELTA,
+    DEFAULT_ROOM_SETPOINT,
     DEFAULT_TARGET_HZ,
     DOMAIN,
     HVAC_MODE_ACTIVE,
+    ROOM_SETPOINT_MAX,
+    ROOM_SETPOINT_MIN,
     STATUS_FAULT,
     STATUS_IDLE,
+    STATUS_MIN_MOD,
     STATUS_OFF,
     STATUS_WAITING,
     STORAGE_VERSION,
@@ -69,11 +74,17 @@ from .const import (
     TARGET_HZ_MIN,
     TUNING_DEFAULTS,
 )
+from .raumregelung import AUTO_BLOCKED, AUTO_OFF, AutoState
+from .raumregelung import evaluate as auto_evaluate
 from .regelung import DEFAULT_MIN_HZ_MAP, Params, State, round1, step
 
 _LOGGER = logging.getLogger(__name__)
 
 SAVE_DELAY_S = 120
+
+# Nur wenn der Hz-Regler in einem dieser Zustände arbeitet, darf die Temperatur-Automatik
+# die Ziel-Frequenz ändern (nicht bei Abtauen, Haltephase, Überhitzung, fehlenden Daten ...)
+AUTO_ACTIVE_STATUSES = ("raise", "lower", "hold", STATUS_MIN_MOD)
 
 
 def _to_float(value: Any) -> float | None:
@@ -118,6 +129,17 @@ class AcPidFrequencyController:
         self.enabled = False
         self.target_hz: float = float(DEFAULT_TARGET_HZ)
 
+        # Temperatur-Automatik (äußerer, langsamer Regelkreis um die Ziel-Frequenz)
+        self.auto = AutoState()
+        self.auto_enabled = False
+        self.room_setpoint: float = DEFAULT_ROOM_SETPOINT
+        self.manual_target_hz: float | None = None  # Ziel-Frequenz vor dem Einschalten
+        self.auto_status = AUTO_OFF
+        self.auto_level: float | None = None
+        self.auto_slope_k_h: float | None = None
+        self.auto_forecast: float | None = None
+        self.auto_next_step_s: float | None = None
+
         # Ergebnis des letzten Taktes (für die Entitäten)
         self.status = STATUS_OFF
         self.available = False
@@ -160,7 +182,23 @@ class AcPidFrequencyController:
         self.regelung.output = output
         self.regelung.load_learned_data(data)
         self._apply_min_hz_settings(data)
+        self._load_auto(data)
         self._last_snapshot = self._snapshot()
+
+    def _load_auto(self, data: dict[str, Any]) -> None:
+        """Zustand der Temperatur-Automatik laden (überlebt Neustarts)."""
+        setpoint = _to_float(data.get("room_setpoint"))
+        if setpoint is not None:
+            self.room_setpoint = float(min(max(round(setpoint), ROOM_SETPOINT_MIN), ROOM_SETPOINT_MAX))
+        self.auto.load(data.get("auto"), time.time())
+        manual = _to_float(data.get("manual_target_hz"))
+        self.manual_target_hz = (
+            float(min(max(manual, TARGET_HZ_MIN), TARGET_HZ_MAX)) if manual is not None else None
+        )
+        self.auto_enabled = bool(data.get("auto_enabled", False))
+        if self.auto_enabled and (not self.enabled or not self.config.get(CONF_ROOM_TEMP)):
+            # Voraussetzungen fehlen (Regler aus oder kein Raumsensor mehr): sauber beenden
+            self._auto_disable(restore=True)
 
     def _apply_min_hz_settings(self, data: dict[str, Any]) -> None:
         """Eingestellte Mindest-Hz je Zone übernehmen.
@@ -219,14 +257,66 @@ class AcPidFrequencyController:
             "target_hz": self.target_hz,
             "output": self.regelung.output,
             "min_hz_cfg": self._min_hz_cfg,
+            "auto_enabled": self.auto_enabled,
+            "room_setpoint": self.room_setpoint,
+            "manual_target_hz": self.manual_target_hz,
+            "auto": self.auto.export(),
             **self.regelung.export_learned_data(),
         }
 
     # ------------------------------------------------------------------ Bedienung
     @callback
     def async_set_enabled(self, enabled: bool) -> None:
+        if not enabled:
+            # Ohne Hz-Regelung gibt es keine Temperatur-Automatik: Ziel-Frequenz wiederherstellen
+            self._auto_disable(restore=True)
         self.enabled = enabled
         self._tick()
+
+    @callback
+    def async_set_room_setpoint(self, value: float) -> None:
+        """Solltemperatur der Temperatur-Automatik (wird nicht an die Anlage gesendet)."""
+        self.room_setpoint = float(min(max(round(value), ROOM_SETPOINT_MIN), ROOM_SETPOINT_MAX))
+        self._tick()
+
+    @callback
+    def async_set_auto(self, enabled: bool) -> None:
+        """Temperatur-Automatik ein-/ausschalten."""
+        if enabled == self.auto_enabled:
+            return
+        if enabled:
+            if not self.enabled:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="auto_needs_controller"
+                )
+            if not self.config.get(CONF_ROOM_TEMP):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="auto_needs_room_sensor"
+                )
+            self.auto_enabled = True
+            self.manual_target_hz = self.target_hz  # beim Ausschalten wiederherstellen
+            self.auto.arm_first_step(time.time())
+            self.auto.pending_dir, self.auto.pending_since = 0, None
+            _LOGGER.info(
+                "Temperatur-Automatik ein (Soll %.0f °C, Ziel-Frequenz vorher %.0f Hz)",
+                self.room_setpoint,
+                self.target_hz,
+            )
+        else:
+            self._auto_disable(restore=True)
+        self._tick()
+
+    def _auto_disable(self, restore: bool) -> None:
+        """Temperatur-Automatik beenden und die gemerkte Ziel-Frequenz wiederherstellen."""
+        if not self.auto_enabled:
+            return
+        self.auto_enabled = False
+        self.auto_status = AUTO_OFF
+        self.auto_level = self.auto_slope_k_h = self.auto_forecast = self.auto_next_step_s = None
+        if restore and self.manual_target_hz is not None:
+            self.target_hz = float(min(max(self.manual_target_hz, TARGET_HZ_MIN), TARGET_HZ_MAX))
+        self.manual_target_hz = None
+        _LOGGER.info("Temperatur-Automatik aus (Ziel-Frequenz %.0f Hz)", self.target_hz)
 
     @callback
     def async_set_target_hz(self, value: float) -> None:
@@ -269,8 +359,16 @@ class AcPidFrequencyController:
 
     @callback
     def _tick(self) -> None:
+        self._sample_room()
         self._evaluate()
         self._publish()
+
+    def _sample_room(self) -> None:
+        """Raumtemperatur für die Temperatur-Automatik sammeln (auch ohne Automatik, damit
+        beim Einschalten sofort ein Verlauf vorliegt)."""
+        room = self._configured_room_temp()
+        if room is not None and -30.0 < room < 60.0:
+            self.auto.add_sample(time.time(), room)
 
     @callback
     def _publish(self) -> None:
@@ -285,6 +383,9 @@ class AcPidFrequencyController:
     def _evaluate(self) -> None:
         """Einen Regelschritt rechnen (oder den Fehlerfall behandeln)."""
         cfg = self.config
+
+        # Solange der Hz-Regler nicht regelt, pausiert die Temperatur-Automatik
+        self.auto_status = AUTO_BLOCKED if self.auto_enabled else AUTO_OFF
 
         if not self.enabled:
             self._evaluate_disabled()
@@ -318,6 +419,7 @@ class AcPidFrequencyController:
         defrost = self._read_defrost(climate if climate_ok else None)
 
         self._fault_since = None
+        self._auto_update(defrost)
         now_mono = time.monotonic()
         # Erster Schritt nach Pause/Start: keine Zeit anrechnen, sonst auf 5 Takte begrenzen
         dt_s = (
@@ -358,6 +460,40 @@ class AcPidFrequencyController:
             result.outdoor_bin,
             result.freq_bin,
         )
+
+    def _auto_update(self, defrost: bool) -> None:
+        """Temperatur-Automatik: bei Bedarf die Ziel-Frequenz ändern (vor dem Regelschritt)."""
+        if not self.auto_enabled:
+            self.auto_status = AUTO_OFF
+            return
+        if not self.config.get(CONF_ROOM_TEMP):
+            self._auto_disable(restore=True)  # Raumsensor wurde in den Optionen entfernt
+            return
+        blocked = defrost or self.status not in AUTO_ACTIVE_STATUSES
+        result = auto_evaluate(
+            self.auto,
+            time.time(),
+            self.room_setpoint,
+            self.target_hz,
+            self.regelung.learned_min_hz,
+            float(TARGET_HZ_MAX),
+            blocked=blocked,
+        )
+        self.auto_status = result.status
+        self.auto_level = result.level
+        self.auto_slope_k_h = result.slope_k_h
+        self.auto_forecast = result.forecast
+        self.auto_next_step_s = result.next_step_in_s
+        if result.new_target is not None and result.new_target != self.target_hz:
+            _LOGGER.info(
+                "Temperatur-Automatik: Ziel-Frequenz %.0f -> %.0f Hz (Raum %.1f °C, Prognose %.1f °C, Soll %.0f °C)",
+                self.target_hz,
+                result.new_target,
+                result.level if result.level is not None else float("nan"),
+                result.forecast if result.forecast is not None else float("nan"),
+                self.room_setpoint,
+            )
+            self.target_hz = float(min(max(result.new_target, TARGET_HZ_MIN), TARGET_HZ_MAX))
 
     def _read_outdoor(self) -> float | None:
         """Außentemperatur (Sensor oder weather-Entität), None wenn nicht verfügbar."""

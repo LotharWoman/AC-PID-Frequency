@@ -15,7 +15,7 @@
  *   show_units: false                    # weitere Innengeräte ausblenden
  */
 
-const HZ_CARD_VERSION = "2.5.1";
+const HZ_CARD_VERSION = "3.0.0";
 
 const HZ_I18N = {
   de: {
@@ -42,6 +42,16 @@ const HZ_I18N = {
     not_found: "Kein AC-PID-Frequency-Regler für diese Klimaanlage gefunden. Ist die Integration eingerichtet?",
     entity: "Klimaanlage (Master-Innengerät)", name: "Name (optional)",
     controller_entity: "Status-Sensor des Reglers (optional)",
+    auto: "Temperatur-Automatik", room_setpoint: "Raum-Soll",
+    auto_status: {
+      off: "Aus", no_sensor: "Kein aktueller Raumtemperatur-Wert", collecting: "Sammelt Verlauf",
+      ok: "Im Zielbereich", heat_more: "Frequenz soll steigen", heat_less: "Frequenz soll sinken",
+      limit: "Grenze erreicht", blocked: "Pausiert (Hz-Regler arbeitet nicht)",
+    },
+    room: "Raum", forecast: "Prognose", trend: "Trend", next_step: "nächster Schritt frühestens in", min: "min",
+    need_controller: "Zuerst die Hz-Regelung einschalten.",
+    need_room_sensor: "Für die Temperatur-Automatik in den Optionen einen echten Raumtemperatursensor eintragen.",
+    locked_hint: "Hz-Regelung aktiv: Die Temperatur wird nicht geregelt (nur Anzeige).",
   },
   en: {
     modes: {
@@ -67,6 +77,16 @@ const HZ_I18N = {
     not_found: "No AC PID Frequency controller found for this air conditioner. Is the integration set up?",
     entity: "Air conditioner (master indoor unit)", name: "Name (optional)",
     controller_entity: "Controller status sensor (optional)",
+    auto: "Temperature automation", room_setpoint: "Room setpoint",
+    auto_status: {
+      off: "Off", no_sensor: "No current room temperature value", collecting: "Collecting history",
+      ok: "On target", heat_more: "Frequency should rise", heat_less: "Frequency should fall",
+      limit: "Limit reached", blocked: "Paused (frequency controller not regulating)",
+    },
+    room: "Room", forecast: "Forecast", trend: "Trend", next_step: "next step in at least", min: "min",
+    need_controller: "Switch on the frequency control first.",
+    need_room_sensor: "Enter a real room temperature sensor in the options to use the temperature automation.",
+    locked_hint: "Frequency control active: temperature is not regulated (display only).",
   },
 };
 
@@ -194,6 +214,9 @@ const HZ_STYLE = `
   .chip:hover { background: var(--secondary-background-color, rgba(127,127,127,.25)); color: var(--primary-text-color); }
   .chip:active { transform: scale(0.97); }
   .chip b { color: var(--primary-text-color); font-weight: 500; }
+  .locked { opacity: .4; pointer-events: none; filter: grayscale(1); }
+  .auto-row { padding-top: 8px; border-top: 1px solid var(--divider-color, rgba(127,127,127,.2)); }
+  .toggle.disabled { opacity: .4; cursor: not-allowed; }
   .notice { font-size: 13px; color: var(--warning-color, #f4b400); background: var(--secondary-background-color);
             border-radius: 10px; padding: 8px 10px; }
 `;
@@ -206,7 +229,7 @@ const HZ_TEMPLATE = `
         <button class="icon-btn" id="more" aria-label="Details"><ha-icon icon="mdi:dots-vertical"></ha-icon></button>
       </div>
 
-      <div class="dial-wrap">
+      <div class="dial-wrap" id="dial-wrap">
         <svg class="dial" id="dial" viewBox="0 0 200 172">
           <path class="track" id="track"></path>
           <path class="fill" id="fill"></path>
@@ -221,7 +244,7 @@ const HZ_TEMPLATE = `
         </div>
       </div>
 
-      <div class="pm">
+      <div class="pm" id="pm">
         <span></span>
         <div class="pm-btns">
           <button class="round" id="t-minus" aria-label="-"><ha-icon icon="mdi:minus"></ha-icon></button>
@@ -260,6 +283,14 @@ const HZ_TEMPLATE = `
           <button class="toggle" id="toggle" role="switch" aria-checked="false"></button>
         </div>
         <div class="detail" id="detail"></div>
+        <div class="row auto-row" id="auto-row" hidden>
+          <div>
+            <div class="name"><ha-icon icon="mdi:home-thermometer"></ha-icon><span id="l-auto"></span></div>
+            <div class="status" id="auto-status"></div>
+          </div>
+          <button class="toggle" id="auto-toggle" role="switch" aria-checked="false"></button>
+        </div>
+        <div class="detail" id="auto-detail" hidden></div>
         <div class="min-hz-row" id="min-hz-row" hidden>
           <div class="min-hz-info">
             <ha-icon icon="mdi:arrow-collapse-down"></ha-icon>
@@ -272,6 +303,7 @@ const HZ_TEMPLATE = `
         </div>
       </div>
       <div class="notice" id="notice" hidden></div>
+      <div class="notice" id="flash" hidden></div>
 
       <div class="modes" id="modes"></div>
       <div class="units" id="units" hidden><div class="cap" id="l-units"></div><div class="chips" id="chips"></div></div>
@@ -382,6 +414,24 @@ class AcPidFrequencyCard extends HTMLElement {
       });
     });
 
+    // Temperatur-Automatik an/aus
+    $("auto-toggle").addEventListener("click", () => {
+      const t = this._t();
+      const ctrl = this._ctrl();
+      const a = (ctrl && ctrl.attributes) || {};
+      const sw = a.auto_switch_entity && this._hass.states[a.auto_switch_entity];
+      if (!sw) return;
+      if ($("auto-toggle").classList.contains("disabled")) {
+        const ctrlSw = this._hass.states[a.switch_entity];
+        this._flash(ctrlSw && ctrlSw.state === "on" ? t.need_room_sensor : t.need_controller);
+        return;
+      }
+      const result = this._hass.callService("switch", sw.state === "on" ? "turn_off" : "turn_on", {
+        entity_id: sw.entity_id,
+      });
+      if (result && result.catch) result.catch((err) => this._flash((err && err.message) || String(err)));
+    });
+
     // Mindest-Hz Reset
     $("reset-min-hz").addEventListener("click", () => {
       const ctrl = this._ctrl();
@@ -409,6 +459,50 @@ class AcPidFrequencyCard extends HTMLElement {
     if (!state || state.state === "unavailable" || state.state === "unknown") return null;
     const n = parseFloat(state.state);
     return Number.isFinite(n) ? n : null;
+  }
+
+  /** Kurze Meldung (z. B. wenn die Temperatur-Automatik nicht eingeschaltet werden kann). */
+  _flash(message) {
+    const el = this.$("flash");
+    el.textContent = message;
+    el.hidden = false;
+    clearTimeout(this._timers["flash"]);
+    this._timers["flash"] = setTimeout(() => { el.hidden = true; }, 7000);
+  }
+
+  /**
+   * Was bedient das Thermostat gerade?
+   * - Hz-Regelung aus: die Solltemperatur der Klimaanlage (wie bisher)
+   * - Hz-Regelung an, Automatik aus: Anzeige der Anlagen-Solltemperatur, ausgegraut (gesperrt)
+   * - Temperatur-Automatik an: die Raum-Solltemperatur der Integration (wird nicht an die Anlage gesendet)
+   */
+  _tempCtx() {
+    const hass = this._hass;
+    const climate = hass.states[this._config.entity];
+    const ctrl = this._ctrl();
+    const a = (ctrl && ctrl.attributes) || {};
+    const sw = a.switch_entity && hass.states[a.switch_entity];
+    const asw = a.auto_switch_entity && hass.states[a.auto_switch_entity];
+    const ctrlOn = !!sw && sw.state === "on";
+    const autoOn = ctrlOn && !!asw && asw.state === "on";
+    if (autoOn) {
+      const sp = a.room_setpoint_entity && hass.states[a.room_setpoint_entity];
+      if (sp) {
+        const at = sp.attributes || {};
+        const meta = {
+          step: Number(at.step) || 1,
+          min: Number.isFinite(Number(at.min)) ? Number(at.min) : 10,
+          max: Number.isFinite(Number(at.max)) ? Number(at.max) : 26,
+        };
+        return { mode: "auto", locked: false, entity: sp.entity_id, meta, value: this._num(sp), ctrlOn, autoOn };
+      }
+    }
+    const meta = climate ? this._tempMeta(climate) : { step: 0.5, min: 16, max: 30 };
+    const cur = climate ? Number(climate.attributes.temperature) : NaN;
+    return {
+      mode: "climate", locked: ctrlOn, entity: this._config.entity, meta,
+      value: Number.isFinite(cur) ? cur : null, ctrlOn, autoOn: false,
+    };
   }
 
   _moreInfo(entityId) {
@@ -494,9 +588,11 @@ class AcPidFrequencyCard extends HTMLElement {
   _bumpTemp(dir) {
     const climate = this._hass.states[this._config.entity];
     if (!climate) return;
-    const m = this._tempMeta(climate);
+    const ctx = this._tempCtx();
+    if (ctx.locked) return;
+    const m = ctx.meta;
     clearTimeout(this._timers["temp-clear"]);
-    const current = Number(climate.attributes.temperature);
+    const current = ctx.value;
     const base = this._pending.temp ?? (Number.isFinite(current) ? current : m.min);
     const next = Math.round((base + dir * m.step) / m.step) * m.step;
     this._pending.temp = Math.max(m.min, Math.min(m.max, Number(next.toFixed(2))));
@@ -507,7 +603,9 @@ class AcPidFrequencyCard extends HTMLElement {
   _dragTo(ev) {
     const climate = this._hass.states[this._config.entity];
     if (!climate) return;
-    const m = this._tempMeta(climate);
+    const ctx = this._tempCtx();
+    if (ctx.locked) return;
+    const m = ctx.meta;
     clearTimeout(this._timers["temp-clear"]);
     const rect = this.$("dial").getBoundingClientRect();
     const x = ev.clientX - (rect.left + rect.width / 2);
@@ -539,10 +637,17 @@ class AcPidFrequencyCard extends HTMLElement {
     if (value === undefined) return;
     const send = () => {
       if (key === "temp") {
-        this._hass.callService("climate", "set_temperature", {
-          entity_id: this._config.entity,
-          temperature: value,
-        });
+        const ctx = this._tempCtx();
+        if (ctx.locked) {
+          delete this._pending.temp;
+        } else if (ctx.mode === "auto") {
+          this._hass.callService("number", "set_value", { entity_id: ctx.entity, value });
+        } else {
+          this._hass.callService("climate", "set_temperature", {
+            entity_id: this._config.entity,
+            temperature: value,
+          });
+        }
       } else {
         const m = this._numberMeta(key);
         if (m.id) this._hass.callService("number", "set_value", { entity_id: m.id, value });
@@ -580,9 +685,17 @@ class AcPidFrequencyCard extends HTMLElement {
 
     $("title").textContent = this._config.name || ca.friendly_name || this._config.entity;
 
-    // --- Solltemperatur
-    const m = this._tempMeta(climate);
-    const target = this._pending.temp ?? (ca.temperature != null ? Number(ca.temperature) : null);
+    // --- Solltemperatur (Anlage, gesperrt oder Raum-Soll der Temperatur-Automatik)
+    const ctx = this._tempCtx();
+    if (this._lastTempMode !== ctx.mode) {
+      delete this._pending.temp;  // Modus gewechselt: gemerkten Wert verwerfen
+      this._lastTempMode = ctx.mode;
+    }
+    $("dial-wrap").classList.toggle("locked", ctx.locked);
+    $("pm").classList.toggle("locked", ctx.locked);
+    $("dial-wrap").title = ctx.locked ? this._t().locked_hint : "";
+    const m = ctx.meta;
+    const target = this._pending.temp ?? (ctx.value != null && Number.isFinite(ctx.value) ? ctx.value : null);
     const digits = m.step < 1 ? 1 : 0;
     const unit = (hass.config && hass.config.unit_system && hass.config.unit_system.temperature) || "°C";
     if (target != null && Number.isFinite(target)) {
@@ -632,9 +745,17 @@ class AcPidFrequencyCard extends HTMLElement {
       ob.textContent = outdoor == null ? "–" : `${this._fmt(outdoor, 1)} ${unit}`;
       outEl.appendChild(ob);
     }
-    if (cur != null && Number.isFinite(cur)) {
-      $("current").textContent = `${t.simulated} ${this._fmt(cur, 1)} ${unit}`;
-      const ang = this._angleFor(cur, m.min, m.max);
+    let markTemp = cur;
+    let currentLabel = cur != null ? `${t.simulated} ${this._fmt(cur, 1)} ${unit}` : "";
+    if (ctx.mode === "auto" && real != null) {
+      // Temperatur-Automatik: geregelt wird die echte Raumtemperatur
+      markTemp = real;
+      currentLabel = `${t.real} ${this._fmt(real, 1)} ${unit}`;
+      $("real").textContent = cur != null ? `${t.simulated} ${this._fmt(cur, 1)} ${unit}` : "";
+    }
+    if (markTemp != null && Number.isFinite(markTemp)) {
+      $("current").textContent = currentLabel;
+      const ang = this._angleFor(markTemp, m.min, m.max);
       const r = (ang * Math.PI) / 180;
       const r0 = DIAL.r - 14, r1 = DIAL.r + 14;
       const mark = $("curmark");
@@ -716,6 +837,9 @@ class AcPidFrequencyCard extends HTMLElement {
     statusEl.textContent = t.status[status] || status;
     statusEl.className = "status" + (status === "fault" ? " err" : status === "waiting" || status === "defrost" || status === "post_defrost" || status === "restart_wait" || status === "overheat" ? " warn" : "");
 
+    // Temperatur-Automatik: Schalter, Status und Prognose
+    this._updateAuto(ca, on, t);
+
     // Details zum vorgetäuschten Sensor
     const fake = this._num(hass.states[ca.temperature_entity]);
     const off = this._num(hass.states[ca.offset_entity]);
@@ -748,6 +872,49 @@ class AcPidFrequencyCard extends HTMLElement {
         minRow.hidden = true;
       }
     }
+  }
+
+  _updateAuto(ca, ctrlOn, t) {
+    const $ = this.$;
+    const hass = this._hass;
+    const row = $("auto-row");
+    const sw = ca.auto_switch_entity && hass.states[ca.auto_switch_entity];
+    if (!sw) {
+      row.hidden = true;
+      $("auto-detail").hidden = true;
+      return;
+    }
+    row.hidden = false;
+    const autoOn = sw.state === "on";
+    $("l-auto").textContent = t.auto;
+    const toggle = $("auto-toggle");
+    toggle.classList.toggle("on", autoOn);
+    toggle.setAttribute("aria-checked", autoOn ? "true" : "false");
+    // Einschalten nur möglich, wenn die Hz-Regelung läuft und ein echter Raumsensor eingetragen ist
+    const cannot = !autoOn && (!ctrlOn || !ca.auto_available);
+    toggle.classList.toggle("disabled", cannot);
+    toggle.title = cannot ? (!ctrlOn ? t.need_controller : t.need_room_sensor) : "";
+    const st = ca.auto_status_entity && hass.states[ca.auto_status_entity];
+    const stKey = st ? st.state : autoOn ? "collecting" : "off";
+    const statusEl = $("auto-status");
+    statusEl.textContent = (t.auto_status && t.auto_status[stKey]) || stKey;
+    statusEl.className = "status" + (stKey === "no_sensor" || stKey === "blocked" || stKey === "limit" ? " warn" : "");
+
+    const detail = $("auto-detail");
+    const at = (st && st.attributes) || {};
+    const unit = (hass.config && hass.config.unit_system && hass.config.unit_system.temperature) || "°C";
+    const parts = [];
+    if (autoOn) {
+      const lvl = Number(at.room_level), fc = Number(at.forecast_90min), sl = Number(at.slope_k_per_h);
+      if (at.room_level != null && Number.isFinite(lvl)) parts.push(`${t.room} ${this._fmt(lvl, 1)} ${unit}`);
+      if (at.forecast_90min != null && Number.isFinite(fc)) parts.push(`${t.forecast} ${this._fmt(fc, 1)} ${unit}`);
+      if (at.slope_k_per_h != null && Number.isFinite(sl)) parts.push(`${t.trend} ${sl > 0 ? "+" : ""}${this._fmt(sl, 2)} K/h`);
+      if (at.next_step_in_min != null && Number(at.next_step_in_min) > 0 && (stKey === "heat_more" || stKey === "heat_less")) {
+        parts.push(`${t.next_step} ${Number(at.next_step_in_min)} ${t.min}`);
+      }
+    }
+    detail.textContent = parts.join(" · ");
+    detail.hidden = parts.length === 0;
   }
 
   _updateModes(climate, t) {

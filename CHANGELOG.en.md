@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.0.0
+
+Major addition: a **temperature automation** on top of the unchanged Hz controller. Learned values are kept on update.
+
+### New
+* **Temperature automation:** New switch "Temperature automation" (can only be switched on while the Hz control is running and a real room sensor is configured) and a new number "Room setpoint (temperature automation)" (10 to 26 °C, 1 K). The setpoint is not sent to the air conditioner. The automation changes the target frequency very slowly until the room temperature fits:
+  * Last hour of history as 10-minute medians, robust estimate (Theil-Sen) of level and trend, forecast in 90 min.
+  * Forecast above setpoint + 0.3 K: −5 Hz, below setpoint − 0.3 K: +5 Hz, 10 Hz at a deviation of 1.5 K or more.
+  * A deviation must persist for 30 min (door/window trigger nothing), at least 45 min between steps, 2 h before a step in the opposite direction, no further regulation if the room reaches the setpoint by itself within 6 h.
+  * Lower limit: learned minimum modulation as without the automation, no fixed upper limit. Pause during defrost, hold phase, overheat, missing data.
+  * Switching off restores the target frequency from before switching on. Switching off the Hz control ends the automation.
+  * State, room setpoint, remembered target frequency and the history survive restarts.
+  * New diagnostic sensor "Temperature automation status" (`off`, `collecting`, `ok`, `heat_more`, `heat_less`, `limit`, `blocked`, `no_sensor`) with attributes room temperature, trend, forecast, next step.
+* **Card:** The thermostat is greyed out while the Hz control is active (shows the unit's setpoint). Below "Hz control" there is the "Temperature automation" switch. When it is on, the thermostat is usable (room setpoint, 10 to 26 °C, 1 K) and shows the real room temperature, with status, forecast, trend and wait time below.
+
+### Changed
+* **Defrost:** During defrost and the hold phase afterwards, the simulated sensor is held at setpoint + 0.4 K (`DEFROST_WARM_OFFSET_K` in `regelung.py`, never colder than the previous value) so that the unit does not overshoot upwards after defrost. The controller then continues normally from the warm value. This is the only change to the control core.
+
+### Update notes
+* For the temperature automation, enter the **real room temperature sensor** in the options (e.g. `sensor.climacontrol_proart_srk35_sensor_temperatur`). Without it, the switch cannot be turned on.
+* The room setpoint of the automation is independent of the air conditioner's setpoint. The unit's setpoint remains the basis of the Hz controller.
+
+### Tests
+* New: `tests/test_raumregelung.py` (20 tests of the calculation module) and 8 Home Assistant tests for switch, number, restart and wiring. Defrost tests adapted to the new behaviour, the plant model in `test_deckel.py` has an adjustable thermo-off distance.
+
+### Internal
+* New module `raumregelung.py` (no Home Assistant), new entities in `switch.py`, `number.py`, `sensor.py`, translations de/en, version in `manifest.json` and card set to 3.0.0.
+
 ## 2.5.1
 
 ### Fixed

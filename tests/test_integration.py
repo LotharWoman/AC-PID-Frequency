@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import time
+
+import pytest
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -523,3 +527,141 @@ async def test_learned_min_never_below_configured_floor_after_restart(hass: Home
     ctrl.regelung.learned_min_table["normal"] = 16.0  # alter Speicherstand unter Untergrenze 18
     ctrl._apply_min_hz_settings({"min_hz_cfg": ctrl.params.min_hz_map()})
     assert ctrl.regelung.learned_min_table["normal"] == 18.0
+
+
+# ---------------------------------------------------------------- Temperatur-Automatik
+async def _enable(hass: HomeAssistant, entry) -> None:
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": _eid(hass, entry, "switch", "enabled")}, blocking=True
+    )
+
+
+async def test_temperature_auto_needs_running_controller(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    auto = _eid(hass, entry, "switch", "temperature_auto")
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("switch", "turn_on", {"entity_id": auto}, blocking=True)
+    assert entry.runtime_data.auto_enabled is False
+
+
+async def test_temperature_auto_needs_room_sensor(hass: HomeAssistant) -> None:
+    hass.states.async_set(CLIMATE, "heat", {"temperature": 21.0})
+    hass.states.async_set(HZ, "10")
+    data = dict(_entry().data)
+    data.pop(CONF_ROOM_TEMP)
+    entry = MockConfigEntry(domain=DOMAIN, title="Klima Test", unique_id=CLIMATE, data=data)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await _enable(hass, entry)
+    auto = _eid(hass, entry, "switch", "temperature_auto")
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("switch", "turn_on", {"entity_id": auto}, blocking=True)
+    assert entry.runtime_data.auto_enabled is False
+
+
+async def test_temperature_auto_on_and_off_restores_target_hz(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    await _enable(hass, entry)
+    controller = entry.runtime_data
+    controller.async_set_target_hz(47.0)
+    auto = _eid(hass, entry, "switch", "temperature_auto")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": auto}, blocking=True)
+    assert controller.auto_enabled is True
+    assert controller.manual_target_hz == 47.0
+
+    controller.target_hz = 60.0  # die Automatik hat die Ziel-Frequenz verändert
+    await hass.services.async_call("switch", "turn_off", {"entity_id": auto}, blocking=True)
+    assert controller.auto_enabled is False
+    assert controller.target_hz == 47.0
+    assert controller.manual_target_hz is None
+
+
+async def test_switching_off_the_controller_ends_the_automation(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    await _enable(hass, entry)
+    controller = entry.runtime_data
+    controller.async_set_target_hz(44.0)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": _eid(hass, entry, "switch", "temperature_auto")}, blocking=True
+    )
+    controller.target_hz = 58.0
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": _eid(hass, entry, "switch", "enabled")}, blocking=True
+    )
+    assert controller.auto_enabled is False
+    assert controller.target_hz == 44.0
+
+
+async def test_room_setpoint_number_rounds_and_is_not_sent_to_the_climate(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    sp = _eid(hass, entry, "number", "room_setpoint")
+    await hass.services.async_call("number", "set_value", {"entity_id": sp, "value": 23.4}, blocking=True)
+    assert entry.runtime_data.room_setpoint == 23.0
+    assert hass.states.get(CLIMATE).attributes["temperature"] == 21.0
+
+
+async def test_temperature_auto_survives_restart(hass: HomeAssistant, hass_storage) -> None:
+    entry = await _setup(hass)
+    await _enable(hass, entry)
+    controller = entry.runtime_data
+    controller.async_set_target_hz(46.0)
+    controller.async_set_room_setpoint(22.0)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": _eid(hass, entry, "switch", "temperature_auto")}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    controller = entry.runtime_data
+    assert controller.enabled is True
+    assert controller.auto_enabled is True
+    assert controller.room_setpoint == 22.0
+    assert controller.manual_target_hz == 46.0
+
+
+async def test_temperature_auto_changes_target_hz_in_steps(hass: HomeAssistant) -> None:
+    """Verdrahtung: Zu kalter Raum (Verlauf der letzten Stunde) -> Ziel-Frequenz steigt."""
+    entry = await _setup(hass)
+    await _enable(hass, entry)
+    controller = entry.runtime_data
+    controller.async_set_target_hz(30.0)
+    controller.async_set_room_setpoint(21.0)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": _eid(hass, entry, "switch", "temperature_auto")}, blocking=True
+    )
+    # Verlauf: eine Stunde lang 2 K zu kalt, Richtung seit 31 min bestätigt, kein Schritt gesperrt
+    now = time.time()
+    start = (now // 600) * 600
+    controller.auto.buckets = [[start - 600 * i, 19.0] for i in range(1, 7)]
+    controller.auto.cur_start, controller.auto.cur_samples = None, []
+    controller.auto.last_sample_ts = now
+    controller.auto.last_step_ts = None
+    controller.auto.pending_dir, controller.auto.pending_since = 1, now - 1900
+    controller.status = "hold"
+
+    controller._auto_update(False)
+    assert controller.target_hz == 40.0  # große Abweichung: 10-Hz-Schritt
+    assert controller.auto_status == "heat_more"
+
+    # Während Abtauung passiert nichts
+    controller.auto.last_step_ts = None
+    controller.auto.pending_dir, controller.auto.pending_since = 1, now - 1900
+    controller._auto_update(True)
+    assert controller.target_hz == 40.0
+    assert controller.auto_status == "blocked"
+
+
+async def test_auto_status_sensor_exists(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    status = hass.states.get(_eid(hass, entry, "sensor", "auto_status"))
+    assert status is not None and status.state == "off"
+    ctrl_attrs = hass.states.get(_eid(hass, entry, "sensor", "status")).attributes
+    assert ctrl_attrs["auto_available"] is True
+    assert ctrl_attrs["auto_switch_entity"] == _eid(hass, entry, "switch", "temperature_auto")
+    assert ctrl_attrs["room_setpoint_entity"] == _eid(hass, entry, "number", "room_setpoint")
+

@@ -63,6 +63,11 @@ MODE_MIN_MOD = "min_mod"    # Ziel unter Mindestmodulation -> stabil auf Minimum
 MODE_DEFROST = "defrost"    # Abtauung -> pausiert
 MODE_POST_DEFROST = "post_defrost"  # Haltephase nach dem Abtauen -> pausiert
 POST_DEFROST_HOLD_S = 240.0  # Dauer der Haltephase nach dem Abtauen
+# TESTVERSION: Während der Abtauung (und der Haltephase danach) wird der Sensor auf
+# Soll + DEFROST_WARM_OFFSET_K gesetzt, damit die Anlage nach dem Abtauen nicht nach oben
+# überschwingt. Ist die Ausgabe schon wärmer, bleibt sie unverändert. Danach regelt der
+# Regler von diesem Wert aus normal weiter.
+DEFROST_WARM_OFFSET_K = 0.4
 MODE_OVERHEAT = "overheat"  # Raum überhitzt -> thermischer Schutz aktiv
 MODE_RESTART_WAIT = "restart_wait"  # Kompressor aus, Raum noch zu warm -> kein Neustart-Anschub
 
@@ -492,8 +497,12 @@ def step(
         s.trend = 0.0
         s.last_step_delta = 0.0
         s.min_mod_steady_seconds = 0.0
-        v_out = s.output if s.output is not None else setpoint
+        # Sensor leicht über Soll halten (nie kälter als bisher), die Haltephase danach
+        # sendet denselben Wert weiter
+        v_warm = setpoint + DEFROST_WARM_OFFSET_K
+        v_out = v_warm if s.output is None else max(s.output, v_warm)
         v_out = _clamp(v_out, low, high)
+        s.output = v_out
         freq_bin = get_freq_bin(target_hz)
         s.current_freq_bin = freq_bin
         learned_offset = s.learned_table[outdoor_bin][freq_bin]

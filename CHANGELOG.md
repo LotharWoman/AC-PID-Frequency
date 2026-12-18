@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.0.0
+
+Größere Erweiterung: eine **Temperatur-Automatik** über dem unveränderten Hz-Regler. Gelernte Werte bleiben beim Update erhalten.
+
+### Neu
+* **Temperatur-Automatik:** Neuer Schalter „Temperatur-Automatik“ (nur einschaltbar, wenn die Hz-Regelung läuft und ein echter Raumsensor konfiguriert ist) und neue Zahl „Solltemperatur (Temperatur-Automatik)“ (10 bis 26 °C, 1 K). Die Solltemperatur wird nicht an die Klimaanlage gesendet. Die Automatik ändert die Ziel-Frequenz sehr langsam, bis die Raumtemperatur passt:
+  * Verlauf der letzten Stunde in 10-Minuten-Medianen, robuste Schätzung (Theil-Sen) von Pegel und Trend, Prognose in 90 min.
+  * Prognose über Soll + 0,3 K: −5 Hz, unter Soll − 0,3 K: +5 Hz, bei ≥ 1,5 K Abweichung 10 Hz.
+  * Eine Abweichung muss 30 min durchgehend bestehen (Tür/Fenster lösen nichts aus), mindestens 45 min zwischen Schritten, 2 h vor einem Schritt in Gegenrichtung, keine weitere Regelung wenn der Raum in 6 h von selbst das Soll erreicht.
+  * Untergrenze: erlernte Mindestmodulation wie ohne Automatik, keine feste Obergrenze. Pause bei Abtauen, Haltephase, Überhitzung, fehlenden Daten.
+  * Beim Ausschalten wird die Ziel-Frequenz von vor dem Einschalten wiederhergestellt. Ausschalten der Hz-Regelung beendet die Automatik.
+  * Zustand, Raum-Soll, gemerkte Ziel-Frequenz und der Verlauf überleben Neustarts.
+  * Neuer Diagnose-Sensor „Temperatur-Automatik Status“ (`off`, `collecting`, `ok`, `heat_more`, `heat_less`, `limit`, `blocked`, `no_sensor`) mit Attributen Raumtemperatur, Trend, Prognose, nächster Schritt.
+* **Karte:** Das Thermostat ist bei aktiver Hz-Regelung ausgegraut (Anzeige der Anlagen-Solltemperatur). Unter „Hz-Regelung“ gibt es den Schalter „Temperatur-Automatik“. Ist er an, ist das Thermostat bedienbar (Raum-Soll, 10 bis 26 °C, 1 K) und zeigt die echte Raumtemperatur. Darunter stehen Status, Prognose, Trend und Wartezeit.
+
+### Geändert
+* **Abtauen:** Während der Abtauung und der Haltephase danach wird der simulierte Sensor auf Soll + 0,4 K gehalten (`DEFROST_WARM_OFFSET_K` in `regelung.py`, nie kälter als der bisherige Wert), damit die Anlage nach dem Abtauen nicht nach oben überschwingt. Danach regelt der Regler vom warmen Wert aus normal weiter. Das ist die einzige Änderung am Regelkern.
+
+### Hinweise zum Update
+* Für die Temperatur-Automatik in den Optionen den **echten Raumtemperatursensor** eintragen (z. B. `sensor.climacontrol_proart_srk35_sensor_temperatur`). Ohne ihn lässt sich der Schalter nicht einschalten.
+* Die Raum-Solltemperatur der Automatik ist unabhängig von der Solltemperatur der Klimaanlage. Die Anlagen-Solltemperatur bleibt die Basis des Hz-Reglers.
+
+### Tests
+* Neu: `tests/test_raumregelung.py` (20 Tests des Rechenmoduls) und 8 Home-Assistant-Tests für Schalter, Zahl, Neustart und Verdrahtung. Abtau-Tests an das neue Verhalten angepasst, das Anlagenmodell in `test_deckel.py` hat einen einstellbaren Thermo-Aus-Abstand.
+
+### Intern
+* Neues Modul `raumregelung.py` (ohne Home Assistant), neue Entitäten in `switch.py`, `number.py`, `sensor.py`, Übersetzungen de/en, Version in `manifest.json` und Karte auf 3.0.0.
+
 ## 2.5.1
 
 ### Behoben

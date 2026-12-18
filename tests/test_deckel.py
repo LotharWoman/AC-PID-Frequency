@@ -33,9 +33,16 @@ class RealisticAcModel:
     * Defrost-Zyklen
     """
 
-    def __init__(self, start_hz: float = 40.0, min_hz: float = 26.0, delay_ticks: int = 2) -> None:
+    def __init__(
+        self,
+        start_hz: float = 40.0,
+        min_hz: float = 26.0,
+        delay_ticks: int = 2,
+        thermo_off_k: float = 0.25,
+    ) -> None:
         self.hz = start_hz
         self.min_hz = min_hz
+        self.thermo_off_k = thermo_off_k  # so viel wärmer als Soll schaltet die Anlage ab
         self.is_off = False
         self.buf: deque[float] = deque([0.35] * delay_ticks, maxlen=delay_ticks)
 
@@ -49,7 +56,7 @@ class RealisticAcModel:
         self.buf.append(d)
         delayed_d = self.buf[0]
 
-        if delayed_d < -0.25:
+        if delayed_d < -self.thermo_off_k:
             # Zu warm -> Kompressor schaltet ab (Thermo-Off)
             self.is_off = True
             self.hz = 0.0
@@ -112,9 +119,11 @@ def test_simulation_target_below_minimum_modulation_prevents_cycling():
 def test_simulation_through_defrost_cycle():
     """Simulation eines Betriebs mit Abtauung (Defrost).
 
-    Nach dem Abtauen fängt der Regler die Anlage ruhig ab, ohne Überschwinger.
+    Nach dem Abtauen fängt der Regler die Anlage ruhig ab, ohne Überschwinger. Der Sensor wird
+    in der Abtauung und der Haltephase auf Soll + DEFROST_WARM_OFFSET_K gehalten; die Anlage
+    (wie die MHI im Betrieb) schaltet bei diesem warmen Sensor nicht ab.
     """
-    ac = RealisticAcModel(start_hz=40.0, min_hz=25.0)
+    ac = RealisticAcModel(start_hz=40.0, min_hz=25.0, thermo_off_k=0.5)
     s = State()
     target_hz = 35.0
 
