@@ -10,7 +10,8 @@ Idee (äußerer, sehr langsamer Regelkreis um den Hz-Regler):
 * Liegt die Prognose deutlich über der Solltemperatur, wird die Ziel-Frequenz in 5-Hz-Schritten
   gesenkt, liegt sie deutlich darunter, wird sie angehoben. Bei großer Abweichung sind es
   10-Hz-Schritte. Zwischen zwei Schritten liegen mindestens 45 Minuten, vor einem Schritt in
-  Gegenrichtung 2 Stunden. Eine Abweichung muss 30 Minuten durchgehend bestehen, bevor
+  Gegenrichtung 2 Stunden (entfällt bei einer aktuellen Abweichung ab 0,5 K). Eine Abweichung
+  muss 30 Minuten durchgehend bestehen, bevor
   reagiert wird (offene Tür oder Fenster lösen nichts aus). Nähert sich der Raum bei aktueller
   Steigung innerhalb von 6 Stunden von selbst dem Soll, wird nicht weiter nachgeregelt.
 * Die Untergrenze ist die Mindestmodulation, die auch ohne Automatik gelten würde. Eine obere
@@ -36,6 +37,8 @@ MIN_INTERVAL_S = 2700.0  # mindestens 45 min zwischen zwei Schritten
 FIRST_STEP_DELAY_S = 600.0  # nach dem Einschalten frühestens nach 10 min der erste Schritt
 REVERSAL_LOCK_S = 7200.0  # Pause vor einem Schritt in Gegenrichtung (2 h)
 CONFIRM_S = 1800.0  # Richtung muss 30 min ununterbrochen anstehen (Filter für Tür/Fenster)
+RECENT_S = 1200.0  # Zeitraum für die aktuelle Abweichung (Wechselsperre)
+LOCK_OVERRIDE_K = 0.5  # ab dieser aktuellen Abweichung gilt die Wechselsperre nicht
 MAX_TREND_K = 0.5  # Höchstanteil der Steigung an der Prognose (K)
 REACH_H = 6.0  # Erreicht der Raum die Solltemperatur bei aktueller Steigung innerhalb dieser
 #                Stunden von selbst, wird nicht weiter nachgeregelt (Trägheit des Hauses)
@@ -157,6 +160,11 @@ class AutoState:
             pts.append((centre, float(median(self.cur_samples))))
         return [p for p in pts if p[0] >= lo]
 
+    def recent_level(self, now: float) -> float | None:
+        """Median der Messpunkte der letzten RECENT_S Sekunden (ungeglättet, für die Gegenprobe)."""
+        vals = [y for t, y in self._points(now) if t >= now - RECENT_S]
+        return float(median(vals)) if vals else None
+
     def estimate(self, now: float) -> tuple[float, float, float] | None:
         """(Pegel jetzt, Steigung in K/h, Prognose) oder None, wenn zu wenig Verlauf vorliegt."""
         pts = self._points(now)
@@ -220,6 +228,7 @@ def evaluate(
         direction = -1
     elif dev_fc < -DEADBAND_K and dev_now < DEADBAND_K:
         direction = 1
+    recent = state.recent_level(now)  # Median der letzten 20 min (für die Wechselsperre)
     if direction != 0 and REACH_H > 0 and abs(slope_h) > 1e-6:
         # Nähert sich der Raum bereits von selbst dem Soll (Trägheit), nicht weiter nachregeln
         hours_to_target = (setpoint - level) / slope_h
@@ -238,7 +247,13 @@ def evaluate(
     if state.last_step_ts is not None:
         interval = MIN_INTERVAL_S
         if state.last_step_dir and state.last_step_dir != direction:
-            interval = max(interval, REVERSAL_LOCK_S)  # Gegenrichtung: längere Pause
+            # Gegenrichtung: längere Pause, außer die Abweichung ist aktuell deutlich
+            needed = recent is not None and (
+                (direction > 0 and recent <= setpoint - LOCK_OVERRIDE_K)
+                or (direction < 0 and recent >= setpoint + LOCK_OVERRIDE_K)
+            )
+            if not needed:
+                interval = max(interval, REVERSAL_LOCK_S)
         wait = max(0.0, interval - (now - state.last_step_ts))
     wait = max(wait, confirm_wait)
     if blocked:

@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.1
+
+Auswertung des ersten Tags mit der Temperatur-Automatik (30 h, Soll 18 °C: Mittel 17,94 °C, 96 % im Band ±0,5 K, Hz-Regler unverändert sauber) und von 6 Abtauzyklen mit dem warmen Sensor (+0,4 K).
+
+### Geändert
+* **Abtauen:** Nach der Haltephase wird der **Arbeitspunkt von vor dem Abtauen** wiederhergestellt (`State.pre_defrost_output`), statt den warmen Abtauwert (Soll + 0,4 K) in 0,3-K-Schritten abzubauen. In allen 6 Zyklen lag der Arbeitspunkt vor dem Abtauen und 40 min danach bei 17,3 bis 17,7 °C, der Regler fuhr dazwischen aber bis auf 17,0 bis 17,1 °C herunter. Das führte zu Unterschwingen der Frequenz (20 bis 40 Hz) und später zu Überschwingen (+6 bis +12 Hz über Ziel). Die Wiederherstellung gilt wie ein Schritt (Reaktion der Anlage wird abgewartet, nicht in die Lernwerte eingerechnet). Beginnt während der Haltephase eine neue Abtauung, bleibt der ursprüngliche Arbeitspunkt erhalten. Beim Ausschalten oder Pausieren mitten in der Abtauung wird er ebenfalls wiederhergestellt. Haltedauer (240 s) und warmer Abtauwert bleiben unverändert.
+* **Temperatur-Automatik:** Die Wechselsperre von 2 Stunden vor einem Schritt in Gegenrichtung entfällt, wenn der Raum aktuell (Median der letzten 20 min) mindestens 0,5 K auf der Gegenseite liegt. Dann gilt nur noch das Intervall von 45 min. Am 19.12. hätte das die Anhebung nach einem plötzlichen Temperaturabfall um 1 Stunde vorgezogen (10:11 statt 11:11). Im Hausmodell bleibt die Regelgüte im Dauerbetrieb unverändert.
+
+### Tests
+* 5 neue Tests für den Arbeitspunkt nach dem Abtauen, die Wechselsperre wurde in 2 Tests aufgeteilt (kleine Abweichung: Sperre gilt, große: entfällt).
+* Der Verlauf des 18.12. 09:35 bis 19.12. 11:30 wurde mit den echten Raumdaten durch das Rechenmodul der Automatik gespielt: Die 14 Schritte des Moduls fallen auf ±5 min mit den tatsächlichen zusammen.
+
+### Intern
+* Version in `manifest.json` und Karte auf 3.0.1.
+
 ## 3.0.0
 
 Größere Erweiterung: eine **Temperatur-Automatik** über dem unveränderten Hz-Regler. Gelernte Werte bleiben beim Update erhalten.

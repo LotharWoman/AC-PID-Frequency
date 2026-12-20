@@ -578,3 +578,70 @@ def test_defrost_does_not_cool_an_already_warmer_output():
     res = step(Params(), s, 21.0, 70.0, 30.0, defrost=True)
     assert res.published == 21.9
 
+
+def _hold_ticks(p, s, hz=40.0, target=40.0, n=4):
+    out = []
+    for _ in range(n):
+        out.append(step(p, s, 21.0, hz, target, defrost=False))
+    return out
+
+
+def test_working_point_before_defrost_is_restored_after_hold():
+    """Abtauung und Haltephase senden den warmen Wert, danach kommt der Arbeitspunkt von vorher
+    zurück (statt eines Abbaus in kleinen Schritten, der den Sensor zu kalt fährt)."""
+    s = State()
+    s.output = 20.5
+    p = Params(interval_s=60.0)
+    warm = round(21.0 + DEFROST_WARM_OFFSET_K, 1)
+    assert step(p, s, 21.0, 40.0, 40.0, defrost=True).published == warm
+    assert s.pre_defrost_output == 20.5
+    for res in _hold_ticks(p, s):
+        assert res.mode == MODE_POST_DEFROST and res.published == warm
+    res = step(p, s, 21.0, 30.0, 40.0)  # erster Takt nach der Haltephase
+    assert res.published == 20.5
+    assert s.pre_defrost_output is None
+    # Wie bei einem Schritt: erst die Reaktion der Anlage abwarten
+    assert s.time_since_last_step == 0.0 or res.mode != MODE_DEFROST
+
+
+def test_restore_does_not_step_in_the_same_tick_even_with_large_error():
+    s = State()
+    s.output = 20.5
+    p = Params(interval_s=60.0)
+    step(p, s, 21.0, 40.0, 40.0, defrost=True)
+    _hold_ticks(p, s)
+    res = step(p, s, 21.0, 20.0, 60.0)  # Frequenz weit unter dem Ziel
+    assert res.published == 20.5
+
+
+def test_second_defrost_during_hold_keeps_the_original_working_point():
+    s = State()
+    s.output = 20.5
+    p = Params(interval_s=60.0)
+    step(p, s, 21.0, 40.0, 40.0, defrost=True)
+    _hold_ticks(p, s, n=2)
+    step(p, s, 21.0, 70.0, 40.0, defrost=True)  # neue Abtauung in der Haltephase
+    assert s.pre_defrost_output == 20.5  # nicht der warme Wert
+    _hold_ticks(p, s, n=4)
+    assert step(p, s, 21.0, 35.0, 40.0).published == 20.5
+
+
+def test_reset_observation_restores_the_working_point_after_defrost():
+    """Wurde während der Abtauung ausgeschaltet, bleibt der Regler nicht auf dem warmen Wert."""
+    s = State()
+    s.output = 20.5
+    step(Params(), s, 21.0, 40.0, 40.0, defrost=True)
+    assert s.output == round(21.0 + DEFROST_WARM_OFFSET_K, 1)
+    s.reset_observation()
+    assert s.output == 20.5 and s.pre_defrost_output is None
+
+
+def test_defrost_without_known_output_does_not_fail():
+    s = State()
+    p = Params(interval_s=60.0)
+    step(p, s, 21.0, 40.0, 40.0, defrost=True)
+    assert s.pre_defrost_output is None
+    _hold_ticks(p, s)
+    res = step(p, s, 21.0, 40.0, 40.0)
+    assert res.mode != MODE_POST_DEFROST
+

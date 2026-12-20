@@ -65,8 +65,8 @@ MODE_POST_DEFROST = "post_defrost"  # Haltephase nach dem Abtauen -> pausiert
 POST_DEFROST_HOLD_S = 240.0  # Dauer der Haltephase nach dem Abtauen
 # TESTVERSION: Während der Abtauung (und der Haltephase danach) wird der Sensor auf
 # Soll + DEFROST_WARM_OFFSET_K gesetzt, damit die Anlage nach dem Abtauen nicht nach oben
-# überschwingt. Ist die Ausgabe schon wärmer, bleibt sie unverändert. Danach regelt der
-# Regler von diesem Wert aus normal weiter.
+# überschwingt. Ist die Ausgabe schon wärmer, bleibt sie unverändert. Nach der Haltephase wird
+# der Arbeitspunkt von vor dem Abtauen wiederhergestellt, danach regelt der Regler normal.
 DEFROST_WARM_OFFSET_K = 0.4
 MODE_OVERHEAT = "overheat"  # Raum überhitzt -> thermischer Schutz aktiv
 MODE_RESTART_WAIT = "restart_wait"  # Kompressor aus, Raum noch zu warm -> kein Neustart-Anschub
@@ -230,6 +230,7 @@ class State:
     # Abtau-Status
     was_defrosting: bool = False
     post_defrost_remaining: float = 0.0
+    pre_defrost_output: float | None = None  # Arbeitspunkt vor dem Abtauen (wird danach wiederhergestellt)
 
     # Beobachtungen vor Abschaltung / Stagnation
     last_running_hz: float | None = None
@@ -269,6 +270,9 @@ class State:
         self.hz_at_last_step = None
         self.was_defrosting = False
         self.post_defrost_remaining = 0.0
+        if self.pre_defrost_output is not None and self.output is not None:
+            self.output = self.pre_defrost_output  # nicht auf dem warmen Abtauwert stehen bleiben
+        self.pre_defrost_output = None
         self.last_running_hz = None
         self.low_hz_stagnation_s = 0.0
 
@@ -497,6 +501,10 @@ def step(
         s.trend = 0.0
         s.last_step_delta = 0.0
         s.min_mod_steady_seconds = 0.0
+        # Arbeitspunkt vor dem Abtauen merken (nur beim ersten Takt einer Abtauphase; beginnt
+        # während der Haltephase eine neue Abtauung, bleibt der ursprüngliche Wert erhalten)
+        if s.pre_defrost_output is None and s.output is not None:
+            s.pre_defrost_output = s.output
         # Sensor leicht über Soll halten (nie kälter als bisher), die Haltephase danach
         # sendet denselben Wert weiter
         v_warm = setpoint + DEFROST_WARM_OFFSET_K
@@ -548,6 +556,19 @@ def step(
             effective_target_hz=target_hz,
             learned_min_hz=s.learned_min_hz,
         )
+
+    # Haltephase vorbei: Arbeitspunkt von vor dem Abtauen wiederherstellen, statt den warmen
+    # Abtauwert in kleinen Schritten abzubauen (das führte zu Unterschwingen des Sensors und
+    # danach der Frequenz). Wie bei einem Schritt wird die Reaktion der Anlage abgewartet.
+    if s.pre_defrost_output is not None:
+        s.output = _clamp(s.pre_defrost_output, low, high)
+        s.pre_defrost_output = None
+        s.time_since_last_step = 0.0
+        s.hz_prev1 = s.hz_prev2 = None
+        s.trend = 0.0
+        s.last_step_delta = 0.0
+        s.hz_at_last_step = None
+        s.stable_cycles = 0
 
     # ==================================================================
     # 3. KOMPRESSOR-ABSCHALT-ERKENNUNG & MINDESTMODULATION LERNEN

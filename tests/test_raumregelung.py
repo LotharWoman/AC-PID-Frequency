@@ -123,25 +123,47 @@ def test_second_step_follows_after_interval():
     assert steps[1][0] - steps[0][0] >= rr.MIN_INTERVAL_S / 60.0 - 1
 
 
-def test_reversal_needs_longer_pause():
-    """Zwischen einem Schritt und einem Schritt in Gegenrichtung liegen mindestens 2 Stunden."""
+def _steps_with_phase2(temp2):
     s = armed()
-    steps, _, target = run(s, 100, SOLL - 1.0)
+    steps, _, target = run(s, 100, SOLL - 1.0)  # erst zu kalt: Anhebung
     assert steps and steps[0][1] > 50.0
+    later, _, _ = run(s, 260, temp2, target=target, start=100)
+    return steps + later
+
+
+def _reversal_gaps(allsteps):
+    gaps = []
+    targets = [50.0] + [t for _, t in allsteps]
+    for i in range(1, len(allsteps)):
+        before = targets[i] - targets[i - 1]
+        after = targets[i + 1] - targets[i]
+        if before * after < 0:
+            gaps.append(allsteps[i][0] - allsteps[i - 1][0])
+    return gaps
+
+
+def test_reversal_needs_longer_pause_for_small_deviation():
+    """Bei einer aktuellen Abweichung unter 0,5 K gilt nach einer Anhebung die 2-h-Wechselsperre."""
+
+    def temp(m):  # in einer Stunde von 1 K zu kalt auf 0,4 K zu warm
+        return SOLL - 1.0 + min(max((m - 100) / 60.0, 0.0), 1.0) * 1.4
+
+    gaps = _reversal_gaps(_steps_with_phase2(temp))
+    assert gaps, "es muss einen Richtungswechsel geben"
+    assert min(gaps) >= rr.REVERSAL_LOCK_S / 60.0 - 1
+
+
+def test_reversal_lock_is_lifted_for_large_current_deviation():
+    """Ist der Raum aktuell mindestens 0,5 K zu warm, darf die Absenkung nach dem Intervall von
+    45 min kommen, ohne die 2-h-Sperre abzuwarten (Beispiel: plötzlicher Temperatursturz)."""
 
     def temp(m):  # in einer Stunde von 1 K zu kalt auf 1,2 K zu warm
         return SOLL - 1.0 + min(max((m - 100) / 60.0, 0.0), 1.0) * 2.2
 
-    later, _, _ = run(s, 260, temp, target=target, start=100)
-    allsteps = steps + later
-    reversals = 0
-    prev_target = 50.0
-    for (m1, t1), (m2, t2) in zip(allsteps, allsteps[1:]):
-        before = prev_target if (m1, t1) == allsteps[0] else allsteps[allsteps.index((m1, t1)) - 1][1]
-        if (t1 - before) * (t2 - t1) < 0:  # Richtungswechsel
-            reversals += 1
-            assert m2 - m1 >= rr.REVERSAL_LOCK_S / 60.0 - 1
-    assert reversals >= 1
+    gaps = _reversal_gaps(_steps_with_phase2(temp))
+    assert gaps
+    assert min(gaps) < rr.REVERSAL_LOCK_S / 60.0 - 1
+    assert min(gaps) >= rr.MIN_INTERVAL_S / 60.0 - 1
 
 
 def test_open_door_or_window_does_not_trigger_a_step():

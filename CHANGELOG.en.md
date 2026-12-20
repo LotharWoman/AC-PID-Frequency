@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.1
+
+Evaluation of the first day with the temperature automation (30 h, setpoint 18 °C: mean 17.94 °C, 96 % within ±0.5 K, Hz controller still clean) and of 6 defrost cycles with the warm sensor (+0.4 K).
+
+### Changed
+* **Defrost:** After the hold phase, the **working point from before the defrost** is restored (`State.pre_defrost_output`) instead of stepping the warm defrost value (setpoint + 0.4 K) down in 0.3 K steps. In all 6 cycles the working point before the defrost and 40 min after it was 17.3 to 17.7 °C, but in between the controller drove down to 17.0 to 17.1 °C. That caused an undershoot of the frequency (20 to 40 Hz) and later an overshoot (+6 to +12 Hz above target). The restore counts like a step (the unit's reaction is awaited, it is not counted into the learned values). If a new defrost starts during the hold phase, the original working point is kept. It is also restored when switching off or pausing in the middle of a defrost. Hold duration (240 s) and the warm defrost value are unchanged.
+* **Temperature automation:** The 2-hour lock before a step in the opposite direction no longer applies if the room is currently (median of the last 20 min) at least 0.5 K on the opposite side. Then only the 45 min interval applies. On 19 Dec this would have brought the increase after a sudden temperature drop forward by 1 hour (10:11 instead of 11:11). In the house model the control quality in steady operation is unchanged.
+
+### Tests
+* 5 new tests for the working point after defrost, the reversal lock was split into 2 tests (small deviation: lock applies, large: lifted).
+* The period 18 Dec 09:35 to 19 Dec 11:30 was replayed through the calculation module of the automation with the real room data: its 14 steps coincide with the actual ones within ±5 min.
+
+### Internal
+* Version in `manifest.json` and card set to 3.0.1.
+
 ## 3.0.0
 
 Major addition: a **temperature automation** on top of the unchanged Hz controller. Learned values are kept on update.
