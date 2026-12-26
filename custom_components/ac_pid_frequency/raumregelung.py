@@ -71,6 +71,12 @@ AUTO_STATUSES = [
 ]
 
 
+def snap_setpoint(value: float, low: float, high: float, step: float = 0.5) -> float:
+    """Solltemperatur auf das Schrittraster (Standard 0,5 K) einrasten und auf den Bereich begrenzen."""
+    snapped = round(float(value) / step) * step
+    return float(min(max(snapped, low), high))
+
+
 @dataclass
 class AutoState:
     """Gesammelter Verlauf und Zeitpunkt des letzten Schritts."""

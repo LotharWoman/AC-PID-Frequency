@@ -74,7 +74,7 @@ from .const import (
     TARGET_HZ_MIN,
     TUNING_DEFAULTS,
 )
-from .raumregelung import AUTO_BLOCKED, AUTO_OFF, AutoState
+from .raumregelung import AUTO_BLOCKED, AUTO_OFF, AutoState, snap_setpoint
 from .raumregelung import evaluate as auto_evaluate
 from .regelung import DEFAULT_MIN_HZ_MAP, Params, State, round1, step
 
@@ -189,7 +189,7 @@ class AcPidFrequencyController:
         """Zustand der Temperatur-Automatik laden (überlebt Neustarts)."""
         setpoint = _to_float(data.get("room_setpoint"))
         if setpoint is not None:
-            self.room_setpoint = float(min(max(round(setpoint), ROOM_SETPOINT_MIN), ROOM_SETPOINT_MAX))
+            self.room_setpoint = snap_setpoint(setpoint, ROOM_SETPOINT_MIN, ROOM_SETPOINT_MAX)
         self.auto.load(data.get("auto"), time.time())
         manual = _to_float(data.get("manual_target_hz"))
         self.manual_target_hz = (
@@ -276,7 +276,7 @@ class AcPidFrequencyController:
     @callback
     def async_set_room_setpoint(self, value: float) -> None:
         """Solltemperatur der Temperatur-Automatik (wird nicht an die Anlage gesendet)."""
-        self.room_setpoint = float(min(max(round(value), ROOM_SETPOINT_MIN), ROOM_SETPOINT_MAX))
+        self.room_setpoint = snap_setpoint(value, ROOM_SETPOINT_MIN, ROOM_SETPOINT_MAX)
         self._tick()
 
     @callback

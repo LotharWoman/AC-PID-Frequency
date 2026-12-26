@@ -15,7 +15,7 @@
  *   show_units: false                    # weitere Innengeräte ausblenden
  */
 
-const HZ_CARD_VERSION = "3.0.1";
+const HZ_CARD_VERSION = "3.0.2";
 
 const HZ_I18N = {
   de: {
@@ -490,7 +490,7 @@ class AcPidFrequencyCard extends HTMLElement {
       if (sp) {
         const at = sp.attributes || {};
         const meta = {
-          step: Number(at.step) || 1,
+          step: Number(at.step) || 0.5,
           min: Number.isFinite(Number(at.min)) ? Number(at.min) : 10,
           max: Number.isFinite(Number(at.max)) ? Number(at.max) : 26,
         };

@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.2
+
+### Changed
+* **Temperature automation:** The room setpoint can now be set in **0.5 K steps** (10 to 26 °C, previously 1 K). The number entity, the card (+/−, drag dial) and the stored value snap to 0.5 K; a previously stored whole-number value stays valid.
+
+### Tests
+* New test for snapping to 0.5 K and to the range; Home Assistant tests for the number and the restart adapted.
+
+### Internal
+* Version in `manifest.json` and card set to 3.0.2.
+
 ## 3.0.1
 
 Evaluation of the first day with the temperature automation (30 h, setpoint 18 °C: mean 17.94 °C, 96 % within ±0.5 K, Hz controller still clean) and of 6 defrost cycles with the warm sensor (+0.4 K).

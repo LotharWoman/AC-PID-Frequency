@@ -54,7 +54,7 @@ Everything can be changed later: integration → *Configure* → "Change entitie
 | `number` Target frequency | Desired compressor Hz (allowed 10 to 120 Hz). If the target is below the learned minimum modulation, the controller regulates to that minimum internally; only the card already limits the input downwards. Your own automations write here (e.g. PV logic) |
 | `switch` Hz control | Controller on/off |
 | `switch` Temperature automation | Slowly adjusts the target frequency to a room setpoint (see below). Can only be switched on while the Hz control is running and a real room sensor is configured |
-| `number` Room setpoint (temperature automation) | Room setpoint of the automation, 10 to 26 °C in 1 K steps. **Not** sent to the air conditioner |
+| `number` Room setpoint (temperature automation) | Room setpoint of the automation, 10 to 26 °C in 0.5 K steps. **Not** sent to the air conditioner |
 | `button` Reset minimum Hz | Resets only the learned minimum modulation of the outdoor zones to the configured base values (e.g. to re-test manually) |
 | `button` Reset learned values | Resets all learning tables (operating point offsets, minimum modulation, reaction time) to factory settings |
 | `sensor` Temperature automation status | State of the automation (`off`, `collecting`, `ok`, `heat_more`, `heat_less`, `limit`, `blocked`, `no_sensor`) with attributes: smoothed room temperature, trend, forecast, next step |
@@ -110,7 +110,7 @@ entity: climate.my_master_indoor_unit
 # controller: sensor.…_status   (only if the automatic assignment fails)
 ```
 
-While the Hz control is active, the thermostat in the card is **greyed out** (temperature is not regulated then; the display shows the setpoint of the unit). Below the "Hz control" switch there is the **Temperature automation** switch: when it is on, the thermostat is usable again, sets the room setpoint of the automation (10 to 26 °C, 1 K) and shows the real room temperature; below it you see status, forecast, trend and the wait until the next step. The card looks like the thermostat card (drag dial, +/-, modes) and additionally shows the actual compressor Hz with a bar (target = white), an input field with +/- for the target Hz (limited downwards automatically to the learned minimum Hz), the controller switch with status (incl. defrost, minimum modulation and overheat indication), the learned minimum Hz with a manual reset button, and further indoor units. Clicking a further indoor unit opens its climate dialog (temperature, fan, etc.).
+While the Hz control is active, the thermostat in the card is **greyed out** (temperature is not regulated then; the display shows the setpoint of the unit). Below the "Hz control" switch there is the **Temperature automation** switch: when it is on, the thermostat is usable again, sets the room setpoint of the automation (10 to 26 °C, 0.5 K) and shows the real room temperature; below it you see status, forecast, trend and the wait until the next step. The card looks like the thermostat card (drag dial, +/-, modes) and additionally shows the actual compressor Hz with a bar (target = white), an input field with +/- for the target Hz (limited downwards automatically to the learned minimum Hz), the controller switch with status (incl. defrost, minimum modulation and overheat indication), the learned minimum Hz with a manual reset button, and further indoor units. Clicking a further indoor unit opens its climate dialog (temperature, fan, etc.).
 
 ## Logo / branding
 

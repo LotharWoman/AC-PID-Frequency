@@ -54,7 +54,7 @@ TARGET_HZ_MIN, TARGET_HZ_MAX = 10, 120
 
 # --- Temperatur-Automatik ------------------------------------------------------------------
 DEFAULT_ROOM_SETPOINT = 20.0
-ROOM_SETPOINT_MIN, ROOM_SETPOINT_MAX = 10, 26  # Solltemperatur der Automatik, 1-K-Schritte
+ROOM_SETPOINT_MIN, ROOM_SETPOINT_MAX = 10, 26  # Solltemperatur der Automatik, 0,5-K-Schritte
 
 # --- Regler-Status ------------------------------------------------------------------------
 STATUS_OFF = "off"  # Regler ausgeschaltet

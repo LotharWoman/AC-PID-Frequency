@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.2
+
+### Geändert
+* **Temperatur-Automatik:** Die Raum-Solltemperatur ist jetzt in **0,5-K-Schritten** einstellbar (10 bis 26 °C, vorher 1 K). Die Zahl-Entität, die Karte (+/−, Ziehbogen) und der gespeicherte Wert rasten auf 0,5 K ein; ein früher gespeicherter ganzzahliger Wert bleibt gültig.
+
+### Tests
+* Neuer Test fürs Einrasten auf 0,5 K und auf den Bereich; Home-Assistant-Tests für die Zahl und den Neustart angepasst.
+
+### Intern
+* Version in `manifest.json` und Karte auf 3.0.2.
+
 ## 3.0.1
 
 Auswertung des ersten Tags mit der Temperatur-Automatik (30 h, Soll 18 °C: Mittel 17,94 °C, 96 % im Band ±0,5 K, Hz-Regler unverändert sauber) und von 6 Abtauzyklen mit dem warmen Sensor (+0,4 K).

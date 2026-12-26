@@ -242,3 +242,14 @@ def test_converges_in_house_model_without_hunting():
         temp += ((0.055 * hz - 0.2 * (temp - 3.0)) / 3.0) / 60.0
     assert abs(temp - SOLL) <= 0.6
     assert steps <= 14
+
+
+def test_setpoint_snaps_to_half_degrees_and_range():
+    assert rr.snap_setpoint(23.4, 10, 26) == 23.5
+    assert rr.snap_setpoint(23.2, 10, 26) == 23.0
+    assert rr.snap_setpoint(23.74, 10, 26) == 23.5
+    assert rr.snap_setpoint(23.76, 10, 26) == 24.0
+    assert rr.snap_setpoint(22, 10, 26) == 22.0
+    assert rr.snap_setpoint(9.0, 10, 26) == 10.0
+    assert rr.snap_setpoint(40.0, 10, 26) == 26.0
+

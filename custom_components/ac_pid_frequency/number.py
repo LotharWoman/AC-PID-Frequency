@@ -47,7 +47,7 @@ class RoomSetpointNumber(AcPidFrequencyEntity, NumberEntity):
 
     _attr_device_class = NumberDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-    _attr_native_step = 1
+    _attr_native_step = 0.5
     _attr_mode = NumberMode.BOX
     _attr_native_min_value = ROOM_SETPOINT_MIN
     _attr_native_max_value = ROOM_SETPOINT_MAX

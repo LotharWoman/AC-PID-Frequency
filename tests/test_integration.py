@@ -597,6 +597,8 @@ async def test_room_setpoint_number_rounds_and_is_not_sent_to_the_climate(hass: 
     entry = await _setup(hass)
     sp = _eid(hass, entry, "number", "room_setpoint")
     await hass.services.async_call("number", "set_value", {"entity_id": sp, "value": 23.4}, blocking=True)
+    assert entry.runtime_data.room_setpoint == 23.5  # Schritte von 0,5 K
+    await hass.services.async_call("number", "set_value", {"entity_id": sp, "value": 23.2}, blocking=True)
     assert entry.runtime_data.room_setpoint == 23.0
     assert hass.states.get(CLIMATE).attributes["temperature"] == 21.0
 
@@ -606,7 +608,7 @@ async def test_temperature_auto_survives_restart(hass: HomeAssistant, hass_stora
     await _enable(hass, entry)
     controller = entry.runtime_data
     controller.async_set_target_hz(46.0)
-    controller.async_set_room_setpoint(22.0)
+    controller.async_set_room_setpoint(22.5)
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": _eid(hass, entry, "switch", "temperature_auto")}, blocking=True
     )
@@ -620,7 +622,7 @@ async def test_temperature_auto_survives_restart(hass: HomeAssistant, hass_stora
     controller = entry.runtime_data
     assert controller.enabled is True
     assert controller.auto_enabled is True
-    assert controller.room_setpoint == 22.0
+    assert controller.room_setpoint == 22.5
     assert controller.manual_target_hz == 46.0
 
 
